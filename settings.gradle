@@ -1,0 +1,2 @@
+rootProject.name = 'WebFluxDemo'
+include 'order-service', 'feed-service'

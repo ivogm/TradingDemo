@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: feed-service
+server:
+  port: 8080
+  address: 127.0.0.1
+exchange:
+  orders-url: http://127.0.0.1:8081

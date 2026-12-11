@@ -1,0 +1,12 @@
+spring:
+  application:
+    name: order-service
+  mvc:
+    async:
+      request-timeout: -1
+  threads:
+    virtual:
+      enabled: true
+server:
+  port: 8081
+  address: 127.0.0.1
