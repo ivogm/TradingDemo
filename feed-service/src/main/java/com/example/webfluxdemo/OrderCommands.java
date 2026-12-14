@@ -22,8 +22,13 @@ class OrderCommands {
     }
 
     @PostMapping(value = "/api/orders", consumes = MediaType.APPLICATION_JSON_VALUE)
-    Mono<ResponseEntity<byte[]>> place(@RequestBody JsonNode request) {
-        return forward(orders.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON).bodyValue(request));
+    Mono<ResponseEntity<byte[]>> place(@RequestBody JsonNode request,
+                                       @RequestHeader(value = "Idempotency-Key", required = false) UUID key) {
+        var command = orders.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON);
+        if (key != null) {
+            command.header("Idempotency-Key", key.toString());
+        }
+        return forward(command.bodyValue(request));
     }
 
     @DeleteMapping("/api/orders/{id}")

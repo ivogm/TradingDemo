@@ -70,6 +70,8 @@ sequenceDiagram
 | MVC | `GET /internal/book-events` | Observe snapshot events directly with `curl.exe -N http://127.0.0.1:8081/internal/book-events`. |
 | WebFlux | `GET /ws/market` (WebSocket upgrade) | Inspect JSON messages in browser developer tools under Network → WS. |
 
+React sends a UUID in the `Idempotency-Key` header for each new order. If confirmation is lost, **Retry order** resends the original key, side, price and quantity, including after a refresh in the same tab. A confirmed placement clears the quantity field. Both HTTP endpoints accept keyed requests and continue to accept unkeyed placements. Reusing an accepted key with the same order returns its original `201` receipt, even after a fill or cancellation. Reusing it for different order details returns `409`. Receipts live in memory with the order book and reset when the order service restarts.
+
 Both services bind to loopback. All tabs share one anonymous paper book and can cancel any open order. The book holds up to 200 resting orders. State resets on restart. A local fan-out check connected 1,000 WebSocket subscribers and verified that every subscriber received a placement and its cancellation. Sustained trading throughput and latency are unmeasured.
 
 Spring's [MVC streaming documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) and [WebFlux WebSocket reference](https://docs.spring.io/spring-framework/reference/web/webflux-websocket.html) cover the underlying APIs.

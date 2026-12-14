@@ -18,8 +18,9 @@ class OrdersController {
 
     @PostMapping("/api/orders")
     @ResponseStatus(HttpStatus.CREATED)
-    OrderBook.Order place(@RequestBody OrderBook.Request request) {
-        return book.place(request);
+    OrderBook.Order place(@RequestBody OrderBook.Request request,
+                          @RequestHeader(value = "Idempotency-Key", required = false) UUID key) {
+        return book.place(request, key);
     }
 
     @DeleteMapping("/api/orders/{id}")

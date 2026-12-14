@@ -2,7 +2,9 @@ package com.example.orders;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableSet;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -22,10 +24,12 @@ class OrderBook {
     }
     record Trade(long number, BigDecimal price, BigDecimal quantity) {}
     record Snapshot(long revision, List<Order> bids, List<Order> asks, Trade lastTrade) {}
+    private record Receipt(Request request, Order order) {}
 
     private static final Comparator<Order> BY_PRICE = Comparator.comparing(Order::price);
     private final NavigableSet<Order> bids = new TreeSet<>(BY_PRICE.reversed().thenComparingLong(Order::sequence));
     private final NavigableSet<Order> asks = new TreeSet<>(BY_PRICE.thenComparingLong(Order::sequence));
+    private final Map<UUID, Receipt> receipts = new HashMap<>();
     private long revision;
     private long tradeNumber;
     private Trade lastTrade;
@@ -38,9 +42,22 @@ class OrderBook {
         }
     }
 
-    synchronized Order place(Request request) {
+    Order place(Request request) {
+        return place(request, null);
+    }
+
+    synchronized Order place(Request request, UUID key) {
         if (request.side() == null || !valid(request.price(), 2) || !valid(request.quantity(), 8)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid side, price or quantity");
+        }
+        Receipt receipt = receipts.get(key);
+        if (receipt != null) {
+            Request original = receipt.request();
+            if (request.side() != original.side() || request.price().compareTo(original.price()) != 0
+                    || request.quantity().compareTo(original.quantity()) != 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency key already used for a different order");
+            }
+            return receipt.order();
         }
         var buying = request.side() == Side.BUY;
         var opposite = buying ? asks : bids;
@@ -63,6 +80,9 @@ class OrderBook {
         var order = new Order(UUID.randomUUID(), ++revision, request.side(), request.price(), remaining);
         if (remaining.signum() > 0) {
             (buying ? bids : asks).add(order);
+        }
+        if (key != null) {
+            receipts.put(key, new Receipt(request, order));
         }
         notifyAll();
         return order;
