@@ -80,6 +80,10 @@ sequenceDiagram
 
 ## Inspect the wire
 
+The connection pill shows the round-trip time from the browser to the feed-service. A visible tab sends a text frame such as `ping:1` on connection, on return to the tab, and ten seconds after each reply. The gateway answers that tab with `pong:1`. A probe unanswered for ten seconds triggers a reconnect. Failed connections retry with exponential backoff and jitter, up to 30 seconds. The browser keeps the last book visible with a **Stale data** label and disables placement and cancellation until it receives a fresh online snapshot.
+
+Hidden tabs keep the market socket open and retain the latest book snapshot. They pause latency probes, chart rendering, and the chart's history subscription. Returning to the tab fetches the selected period once and applies any versioned updates received during that fetch. Run the frontend checks with `node --test feed-service/src/test/js/*.test.cjs`.
+
 The **Execution price history** chart measures the USD-per-BTC price of each matched fill. For example, on a fresh book buying 0.20 BTC at a limit of 64,020 fills at two prices: 64,010 and 64,020. The chart shows a low of 64,010, an arithmetic average of 64,015 and a high of 64,020. Each fill counts once regardless of quantity. Resting orders, cancellations and simulated ticks do not contribute.
 
 The order service writes the minute aggregate and reads the affected 1-, 5-, 30- and 120-minute UTC buckets in one PostgreSQL transaction. After commit, the book's SSE snapshot carries these points, the order-service instance identifier (`epoch`), and a history version incremented once per matched order. WebFlux pushes this update once to connected browsers. Reference-price ticks and unmatched orders leave the chart alone.

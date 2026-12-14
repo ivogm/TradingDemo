@@ -6,46 +6,51 @@ const pendingOrderKey = 'exchange.pendingOrder';
 
 function useMarket(historyEvents) {
   const [market, setMarket] = useState(null);
+  const [connection, setConnection] = useState({phase:'connecting'});
   const pendingFrame = React.useRef(null);
   useEffect(() => {
-    let socket, timer, stopped = false;
     let book = null, online = null;
     const frames = latestPaint(pendingFrame, message => {
       if (message.book && message.book.revision !== book?.revision) book = message.book;
-      setMarket({...message, book});
+      const currentBook = book;
+      setMarket(previous => ({...message, book:currentBook ?? previous?.book ?? null}));
     });
-    function connect() {
-      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(protocol + '//' + location.host + '/ws/market');
-      socket.onopen = () => historyEvents.dispatchEvent(new Event('connected'));
-      socket.onmessage = event => {
-        if (stopped) return;
-        const message = JSON.parse(event.data);
+    function invalidate() {
+      frames.clear();
+      book = null;
+      online = false;
+      setMarket(previous => previous?.online ? {...previous, online:false} : previous);
+    }
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const stop = watchMarketSocket(protocol + '//' + location.host + '/ws/market', {
+      onOpen:() => historyEvents.dispatchEvent(new Event('connected')),
+      onStatus:setConnection,
+      onDrop:invalidate,
+      onFrame(message) {
         if (message.type === 'tradeHistory') {
           historyEvents.dispatchEvent(new CustomEvent('update', {detail:message.update}));
-        } else if (!message.online && online !== false) {
-          frames.clear();
-          book = null;
-          online = false;
-          setMarket(message);
         } else {
+          if (!message.online && online !== false) invalidate();
           online = message.online;
           frames.push(message);
         }
-      };
-      socket.onclose = () => {
-        if (stopped) return;
-        frames.clear();
-        book = null;
-        online = null;
-        setMarket(null);
-        timer = setTimeout(connect, 1000);
-      };
-    }
-    connect();
-    return () => { stopped = true; clearTimeout(timer); frames.stop(); socket.close(); };
+      }
+    });
+    return () => { stop(); frames.stop(); };
   }, [historyEvents]);
-  return market;
+  return {market, connection};
+}
+
+function ConnectionStatus({connection, online}) {
+  const {phase, latency, seconds} = connection;
+  let label = 'Connecting…';
+  if (phase === 'retry') label = 'Reconnecting in ' + seconds + 's…';
+  if (phase === 'reconnecting') label = 'Reconnecting…';
+  if (phase === 'connected') {
+    label = online ? 'Connected' : 'Connected · waiting for order feed';
+    if (latency != null) label += ' · ' + latency + 'ms';
+  }
+  return h('span', {className:'status ' + (online ? 'live' : ''), title:'Round-trip time to feed-service over WebSocket'}, label);
 }
 
 const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message, setMessage}) {
@@ -60,7 +65,7 @@ const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message,
   }
 
   async function place() {
-    if (busy || !size) return;
+    if (busy || !online || !size) return;
     setBusy(true);
     setMessage('');
     try {
@@ -102,8 +107,9 @@ const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message,
 
 function App() {
   const [historyEvents] = useState(() => new EventTarget());
-  const market = useMarket(historyEvents);
+  const {market, connection} = useMarket(historyEvents);
   const book = market?.book ?? null;
+  const online = connection.phase === 'connected' && !!market?.online && !!book;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -120,13 +126,13 @@ function App() {
 
   return h(React.Fragment, null,
     h('header', null, h('strong', null, 'Paper exchange'),
-      h('span', {className:'status ' + (book ? 'live' : '')}, book ? 'Live' : market ? 'Waiting for orders service' : 'Connecting')),
+      h(ConnectionStatus, {connection, online})),
     h('section', {className:'market'}, h('div', null, h('p',{className:'label'},'Crypto market'), h('h1',null,'BTC / USD')),
       h('div', null, h('p',{className:'label'},'Simulated reference'), h('strong',{className:'quote'},market ? '$' + priceText(market.referencePrice) : '—')),
       h('div', null, h('p',{className:'label'},'Last execution'), h('strong',null,book?.lastTrade ? '$' + priceText(book.lastTrade.price) : '—'))),
     h('div', {className:'workspace'},
-      h(OrderBookView, {book, busy, cancel}),
-      h(OrderForm, {online:!!book, busy, setBusy, message, setMessage})),
+      h(OrderBookView, {book, stale:!!book && !online, busy, cancel}),
+      h(OrderForm, {online, busy, setBusy, message, setMessage})),
     h(TradeHistoryChart,{historyEvents}));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(h(App));

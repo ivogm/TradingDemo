@@ -7,6 +7,10 @@ header { padding: 20px 0; border-bottom: 1px solid #ced8dd; }
 .status, small, output, .muted { font-size: .85rem; color: #526977; }
 .status::before { content: ''; display: inline-block; background: #a16f2a; border-radius: 50%; width: .55rem; height: .55rem; margin-right: .5rem; }
 .live::before { background: #118660; }
+.status { padding: 5px 10px; border-radius: 999px; background: #fcf1da; color: #705018; }
+.status.live { background: #e2f2eb; color: #116147; }
+.stale-book .sides { opacity: .63; }
+.stale-label { color: #885714; }
 .market { margin: 40px 0; justify-content: flex-start; gap: clamp(24px,8vw,100px); flex-wrap: wrap; }
 .label { color: #50636d; font-size: .85rem; margin: 0 0 5px; }
 h1 { margin: 0; font-size: clamp(30px,5vw,56px); letter-spacing: -.05em; }

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,10 +15,11 @@ import org.springframework.http.MediaType;
 import org.springframework.web.reactive.HandlerMapping;
 import org.springframework.web.reactive.handler.SimpleUrlHandlerMapping;
 import org.springframework.web.reactive.socket.WebSocketHandler;
+import org.springframework.web.reactive.socket.WebSocketMessage;
 import org.springframework.web.reactive.socket.server.support.WebSocketHandlerAdapter;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -25,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Configuration
 class MarketFeed {
     private static final Logger log = LoggerFactory.getLogger(MarketFeed.class);
+    private static final Pattern PROBE = Pattern.compile("ping:[0-9]{1,16}");
     record BookUpdate(boolean online, JsonNode book, JsonNode history) {}
     record HistoryMessage(String type, JsonNode update) {}
     record MarketUpdate(boolean online, JsonNode book, BigDecimal referencePrice) {}
@@ -70,10 +73,17 @@ class MarketFeed {
                 .map(update -> json.writeValueAsString(new HistoryMessage("tradeHistory", update)))
                 .replay(1).refCount(1);
 
-        WebSocketHandler handler = session -> Mono.firstWithSignal(
-                session.receive().then(),
-                session.send(Flux.merge(1, messages.onBackpressureLatest(), history.onBackpressureLatest())
-                        .map(session::textMessage)));
+        WebSocketHandler handler = session -> {
+            var closed = Sinks.<Void>empty();
+            var replies = session.receive()
+                    .filter(frame -> frame.getType() == WebSocketMessage.Type.TEXT)
+                    .map(WebSocketMessage::getPayloadAsText)
+                    .filter(text -> PROBE.matcher(text).matches())
+                    .map(text -> "pong:" + text.substring(5))
+                    .doOnComplete(closed::tryEmitEmpty);
+            return session.send(Flux.merge(1, messages.onBackpressureLatest(), history.onBackpressureLatest(), replies)
+                    .takeUntilOther(closed.asMono()).map(session::textMessage));
+        };
         return new SimpleUrlHandlerMapping(Map.of("/ws/market", handler), -1);
     }
 

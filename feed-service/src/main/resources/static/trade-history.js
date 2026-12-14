@@ -75,8 +75,25 @@ const TradeHistoryChart = React.memo(function TradeHistoryChart({historyEvents})
     setSeries(null);
     setError(false);
     const frames = latestPaint(pendingSeries, setSeries);
-    const stop = watchHistory(period, historyEvents, frames.push, setError);
-    return () => { stop(); frames.stop(); };
+    // Hidden tabs can be suspended for hours. Resume from one authoritative baseline
+    // and let watchHistory apply versioned pushes received during that request.
+    let stop;
+    function syncVisibility() {
+      if (document.visibilityState === 'visible') {
+        stop ??= watchHistory(period, historyEvents, frames.push, setError);
+      } else {
+        stop?.();
+        stop = null;
+        frames.clear();
+      }
+    }
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      stop?.();
+      frames.stop();
+    };
   }, [period, historyEvents]);
 
   return h('article',{className:'trade-history'},

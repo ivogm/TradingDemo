@@ -58,18 +58,19 @@ function BookSide({title, side, maximum, cancel, busy}) {
     !side.levels.length && h('p', {className:'muted'}, 'No open orders'));
 }
 
-const OrderBookView = React.memo(function OrderBookView({book, cancel, busy}) {
+const OrderBookView = React.memo(function OrderBookView({book, stale, cancel, busy}) {
   const depth = React.useMemo(() => {
     if (!book) return null;
     const bids = depthLevels(book.bids);
     const asks = depthLevels(book.asks);
     return {bids, asks, maximum:Math.max(bids.total, asks.total)};
   }, [book]);
-  return h('article', null,
+  return h('article', {className:stale ? 'stale-book' : ''},
     h('div', {className:'heading'}, h('h2', null, 'Order book'),
-      h('small', null, book ? 'Revision ' + book.revision : 'Offline')),
+      h('small', null, stale && h('strong', {className:'stale-label'}, 'Stale data · '),
+        book ? 'Revision ' + book.revision : 'Offline')),
     depth ? h('div', {className:'sides'},
-      h(BookSide, {title:'Bids', side:depth.bids, maximum:depth.maximum, cancel, busy}),
-      h(BookSide, {title:'Asks', side:depth.asks, maximum:depth.maximum, cancel, busy}))
+      h(BookSide, {title:'Bids', side:depth.bids, maximum:depth.maximum, cancel, busy:busy || stale}),
+      h(BookSide, {title:'Asks', side:depth.asks, maximum:depth.maximum, cancel, busy:busy || stale}))
       : h('p', null, 'Waiting for market data…'));
 });
