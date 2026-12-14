@@ -10,7 +10,17 @@ WebFluxDemo/
 
 ## Run locally
 
-Install JDK 25 and make it available to Gradle. The included wrapper downloads the build dependencies on first use. React ships inside the feed service JAR.
+With Docker Compose and Linux containers, run the following from the repository root.
+
+```powershell
+docker compose up -d --build
+```
+
+Open [the exchange](http://127.0.0.1:8080). The order API is on port 8081. PostgreSQL 18 is on `127.0.0.1:55432`, database `trading`, user `trading`, local password `trading-local`. Compose keeps the database in the named `trade-history` volume across `docker compose down` and subsequent starts. The application images build from source. Use `docker compose logs order-service` to check database startup.
+
+### Run the Java services from the IDE or Gradle
+
+Start just PostgreSQL with `docker compose up -d --wait postgres` and use JDK 25 for both modules. If switching from the complete stack, first stop the containerized apps with `docker compose stop feed-service order-service` to free their ports.
 
 From the repository root, start the **MVC order service** in one PowerShell terminal.
 
@@ -24,7 +34,15 @@ Start the **WebFlux feed service** in a second terminal.
 .\gradlew.bat :feed-service:bootRun
 ```
 
-Open [the exchange](http://127.0.0.1:8080) in both tabs. On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Run `.\gradlew.bat test` to execute both projects' tests.
+On macOS or Linux, use `./gradlew` in place of `.\gradlew.bat`. Run `.\gradlew.bat test` with Docker running. The integration tests create disposable PostgreSQL databases with Testcontainers.
+
+### Copy history from an existing H2 demo
+
+Stop the old order service to release its file lock, start the Compose database, and run `.\gradlew.bat :order-service:importH2History` before starting the new order service. The importer opens `order-service/data/trade-history.mv.db` read-only. For another file, set `H2_HISTORY_PATH` to the absolute path without the `.mv.db` suffix. The import copies all minute aggregates in one transaction. Repeating it verifies identical rows, and a conflicting minute rolls the import back. The legacy H2 driver is scoped to this migration task.
+
+### Connect to RDS for PostgreSQL
+
+Deploy the same order-service image with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` set by the deployment. For example, use `jdbc:postgresql://<rds-endpoint>:5432/trading?sslmode=verify-full&sslrootcert=/certs/rds-ca.pem` with the RDS CA bundle mounted at that path. Create the target database and grant the app role access to its schema. By default the service creates the `trade_minute` table on startup. If provisioning the table separately, apply `order-service/src/main/resources/schema.sql`, grant the app role SELECT, INSERT and UPDATE, and set `SPRING_SQL_INIT_MODE=never`. [RDS PostgreSQL TLS documentation](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)
 
 ## Follow an order
 
@@ -58,20 +76,27 @@ sequenceDiagram
 
 - **MVC owns order state.** Start in `order-service/src/main/java/com/example/orders/OrderBook.java`. A servlet request executes one command synchronously. A short lock serializes matching and revision changes. Orders match by best price, then arrival sequence, at the resting order's price. An MVC stream writer waits for changes and performs blocking I/O outside the book lock.
 - **WebFlux owns connections.** See `feed-service/src/main/java/com/example/webfluxdemo/MarketFeed.java`. The first WebSocket subscriber opens the SSE connection. Reactor combines book updates with a simulated reference-price stream. Connected tabs share one upstream subscription. The final disconnect releases it. Commands travel through `OrderCommands.java`, which returns a `Mono` while the MVC service handles the request.
-- **Delivery favors current state.** Frames contain a complete book and the latest trade. Rapid commands and slow consumers can skip intermediate revisions. A new or reconnecting subscriber receives current state. A successful command response and its WebSocket update can arrive in either order.
+- **Delivery favors current state.** Market frames contain the complete book and latest trade. Separate `tradeHistory` frames on the same socket carry the cumulative chart points affected by a matched order. Each stream has its own backpressure handling. A successful command response and its WebSocket update can arrive in either order.
 
 ## Inspect the wire
+
+The **Execution price history** chart measures the USD-per-BTC price of each matched fill. For example, on a fresh book buying 0.20 BTC at a limit of 64,020 fills at two prices: 64,010 and 64,020. The chart shows a low of 64,010, an arithmetic average of 64,015 and a high of 64,020. Each fill counts once regardless of quantity. Resting orders, cancellations and simulated ticks do not contribute.
+
+The order service writes the minute aggregate and reads the affected 1-, 5-, 30- and 120-minute UTC buckets in one PostgreSQL transaction. After commit, the book's SSE snapshot carries these points, the order-service instance identifier (`epoch`), and a history version incremented once per matched order. WebFlux pushes this update once to connected browsers. Reference-price ticks and unmatched orders leave the chart alone.
+
+React loads the selected period over HTTP, then replaces the affected point as each WebSocket update arrives. It reloads history on reconnect, period changes, version gaps or a new server epoch. A local timer ages out expired points without polling. Each view ends at the end of its currently open UTC bucket. Hour and six-hour views show minutes, the day view shows five-minute intervals, the week uses 30 minutes and the calendar month uses two hours. Hover or use the arrow keys on the chart to inspect intervals. Run the client recovery tests with `node --test feed-service/src/test/js/live-history.test.cjs`.
 
 | Service | Endpoint | Purpose |
 | --- | --- | --- |
 | MVC or WebFlux | `POST /api/orders` | Send `{"side":"BUY","price":"64000.00","quantity":"0.10"}`. The response contains the order ID and remaining quantity. |
 | MVC or WebFlux | `DELETE /api/orders/{id}` | Cancel an open order. Returns 204, or 404 if already closed. |
 | MVC | `GET /api/book` | Read the current snapshot once. |
+| MVC or WebFlux | `GET /api/trade-history?period=1h` | Time window, interval width and ordered high/average/low points. Accepts `1h`, `6h`, `24h`, `1w` and `1m`. |
 | MVC | `GET /internal/book-events` | Observe snapshot events directly with `curl.exe -N http://127.0.0.1:8081/internal/book-events`. |
 | WebFlux | `GET /ws/market` (WebSocket upgrade) | Inspect JSON messages in browser developer tools under Network → WS. |
 
 React sends a UUID in the `Idempotency-Key` header for each new order. If confirmation is lost, **Retry order** resends the original key, side, price and quantity, including after a refresh in the same tab. A confirmed placement clears the quantity field. Both HTTP endpoints accept keyed requests and continue to accept unkeyed placements. Reusing an accepted key with the same order returns its original `201` receipt, even after a fill or cancellation. Reusing it for different order details returns `409`. Receipts live in memory with the order book and reset when the order service restarts.
 
-Both services bind to loopback. All tabs share one anonymous paper book and can cancel any open order. The book holds up to 200 resting orders. State resets on restart. A local fan-out check connected 1,000 WebSocket subscribers and verified that every subscriber received a placement and its cancellation. Sustained trading throughput and latency are unmeasured.
+Both services bind to loopback. All tabs share one anonymous paper book and can cancel any open order. The book holds up to 200 resting orders. Open orders and idempotency receipts reset on restart. A local fan-out check connected 1,000 WebSocket subscribers and verified that every subscriber received a placement and its cancellation. Sustained trading throughput and latency are unmeasured.
 
 Spring's [MVC streaming documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) and [WebFlux WebSocket reference](https://docs.spring.io/spring-framework/reference/web/webflux-websocket.html) cover the underlying APIs.

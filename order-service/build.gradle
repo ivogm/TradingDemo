@@ -10,10 +10,30 @@ java {
 
 repositories { mavenCentral() }
 
+sourceSets {
+    migration {
+        resources.srcDir 'src/main/resources'
+        resources.include 'schema.sql'
+    }
+}
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    runtimeOnly 'org.postgresql:postgresql'
+    testRuntimeOnly 'org.testcontainers:testcontainers-postgresql'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    migrationRuntimeOnly 'com.h2database:h2:2.5.252'
+    migrationRuntimeOnly 'org.postgresql:postgresql'
 }
 
 test { useJUnitPlatform() }
+
+tasks.register('importH2History', JavaExec) {
+    group = 'application'
+    description = 'Copy legacy H2 minute rows into PostgreSQL in a single transaction'
+    classpath = sourceSets.migration.runtimeClasspath
+    mainClass = 'com.example.migration.ImportH2History'
+    workingDir = projectDir
+}

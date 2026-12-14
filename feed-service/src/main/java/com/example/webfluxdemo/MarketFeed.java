@@ -20,11 +20,13 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Configuration
 class MarketFeed {
     private static final Logger log = LoggerFactory.getLogger(MarketFeed.class);
-    record BookUpdate(boolean online, JsonNode book) {}
+    record BookUpdate(boolean online, JsonNode book, JsonNode history) {}
+    record HistoryMessage(String type, JsonNode update) {}
     record MarketUpdate(boolean online, JsonNode book, BigDecimal referencePrice) {}
 
     @Bean
@@ -34,17 +36,22 @@ class MarketFeed {
 
     @Bean
     HandlerMapping marketSocket(WebClient ordersClient, ObjectMapper json) {
-        var offline = new BookUpdate(false, null);
+        var offline = new BookUpdate(false, null, null);
         Flux<BookUpdate> books = Flux.defer(() -> ordersClient.get().uri("/internal/book-events")
-                        .accept(MediaType.TEXT_EVENT_STREAM).retrieve().bodyToFlux(JsonNode.class))
-                .map(book -> new BookUpdate(true, book))
+                        .accept(MediaType.TEXT_EVENT_STREAM).retrieve().bodyToFlux(ObjectNode.class))
+                .map(book -> {
+                    JsonNode history = book.get("historyUpdate");
+                    book.remove("historyUpdate");
+                    return new BookUpdate(true, book, history);
+                })
                 .onErrorResume(error -> {
                     log.warn("Order feed disconnected: {}", error.getMessage());
                     return Flux.empty();
                 })
                 .concatWithValues(offline)
                 .repeatWhen(completed -> completed.delayElements(Duration.ofSeconds(1)))
-                .startWith(offline);
+                .startWith(offline)
+                .replay(1).refCount(1);
 
         Flux<BigDecimal> prices = Flux.interval(Duration.ofSeconds(1))
                 .scan(6_400_000L, (cents, tick) -> Math.max(1L,
@@ -57,9 +64,16 @@ class MarketFeed {
                 .map(json::writeValueAsString)
                 .replay(1).refCount(1);
 
+        Flux<String> history = books.filter(update -> update.history() != null)
+                .map(BookUpdate::history)
+                .distinctUntilChanged()
+                .map(update -> json.writeValueAsString(new HistoryMessage("tradeHistory", update)))
+                .replay(1).refCount(1);
+
         WebSocketHandler handler = session -> Mono.firstWithSignal(
                 session.receive().then(),
-                session.send(messages.onBackpressureLatest().map(session::textMessage)));
+                session.send(Flux.merge(1, messages.onBackpressureLatest(), history.onBackpressureLatest())
+                        .map(session::textMessage)));
         return new SimpleUrlHandlerMapping(Map.of("/ws/market", handler), -1);
     }
 

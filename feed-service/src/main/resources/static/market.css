@@ -32,5 +32,17 @@ label { display: grid; gap: 6px; font-size: .85rem; }
 input, .submit { width: 100%; padding: 11px; border: 1px solid #b5c3cb; border-radius: 6px; }
 .submit { color: white; background: #183e50; border-color: #183e50; font-weight: 600; }
 output:empty { display: none; }
+.trade-history { margin-top: 18px; }
+.trade-history select { font: inherit; padding: 8px; border: 1px solid #b5c3cb; border-radius: 6px; background: white; }
+.history-values, .time-scale { display: flex; flex-wrap: wrap; gap: 16px; }
+.history-values { margin: 20px 0 10px; font-size: .9rem; }
+.history-values i { display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; }
+.price-plot { display: flex; gap: 8px; }
+.price-plot svg { width: 100%; min-width: 0; height: 180px; }
+.price-scale, .time-scale { font-size: .75rem; color: #536873; }
+.price-scale { display: flex; flex-direction: column; justify-content: space-between; padding: 7px 0; }
+.price-scale span:only-child { margin: auto; }
+.time-scale { justify-content: space-between; }
+.trade-history .muted:last-child { margin-bottom: 0; }
 @media(max-width: 920px) { .sides { grid-template-columns: 1fr; } }
 @media(max-width: 640px) { .workspace { grid-template-columns: 1fr; } .market { margin: 24px 0; } }

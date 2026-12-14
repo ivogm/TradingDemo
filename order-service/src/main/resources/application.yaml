@@ -1,6 +1,13 @@
 spring:
   application:
     name: order-service
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:55432/trading
+    username: trading
+    password: trading-local
+  sql:
+    init:
+      mode: always
   mvc:
     async:
       request-timeout: -1

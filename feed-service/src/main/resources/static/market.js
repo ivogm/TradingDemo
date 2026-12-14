@@ -4,14 +4,22 @@ const priceText = n => Number(n).toLocaleString('en-US', { minimumFractionDigits
 const sizeText = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 8 });
 const pendingOrderKey = 'exchange.pendingOrder';
 
-function useMarket() {
+function useMarket(historyEvents) {
   const [market, setMarket] = useState(null);
   useEffect(() => {
     let socket, timer, stopped = false;
     function connect() {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(protocol + '//' + location.host + '/ws/market');
-      socket.onmessage = event => setMarket(JSON.parse(event.data));
+      socket.onopen = () => historyEvents.dispatchEvent(new Event('connected'));
+      socket.onmessage = event => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'tradeHistory') {
+          historyEvents.dispatchEvent(new CustomEvent('update', {detail:message.update}));
+        } else {
+          setMarket(message);
+        }
+      };
       socket.onclose = () => {
         if (stopped) return;
         setMarket(null);
@@ -20,7 +28,7 @@ function useMarket() {
     }
     connect();
     return () => { stopped = true; clearTimeout(timer); socket.close(); };
-  }, []);
+  }, [historyEvents]);
   return market;
 }
 
@@ -37,7 +45,8 @@ function BookSide({ title, orders, cancel, busy }) {
 }
 
 function App() {
-  const market = useMarket();
+  const [historyEvents] = useState(() => new EventTarget());
+  const market = useMarket(historyEvents);
   const book = market?.book;
   const [pending, setPending] = useState(() => JSON.parse(sessionStorage.getItem(pendingOrderKey)));
   const [side, setSide] = useState(pending?.order.side ?? 'BUY');
@@ -110,6 +119,7 @@ function App() {
           h('label',null,'Limit price (USD)',h('input',{type:'number',step:'0.01',min:'0.01',max:'1000000000',required:true,disabled:busy || !!pending,value:price,onChange:e=>setPrice(e.target.value)})),
           h('label',null,'Quantity (BTC)',h('input',{type:'number',step:'0.00000001',min:'0.00000001',max:'1000000000',required:true,disabled:busy || !!pending,value:size,onChange:e=>setSize(e.target.value)})),
           h('button',{className:'submit',disabled:busy || !book || !size},busy ? 'Submitting…' : pending ? 'Retry order' : (side === 'BUY' ? 'Buy BTC' : 'Sell BTC')),
-          h('output',{'aria-live':'polite'},message)))));
+          h('output',{'aria-live':'polite'},message)))),
+    h(TradeHistoryChart,{historyEvents}));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(h(App));

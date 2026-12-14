@@ -36,6 +36,11 @@ class OrderCommands {
         return forward(orders.delete().uri("/api/orders/{id}", id));
     }
 
+    @GetMapping("/api/trade-history")
+    Mono<ResponseEntity<byte[]>> history(@RequestParam(defaultValue = "1h") String period) {
+        return forward(orders.get().uri("/api/trade-history?period={period}", period));
+    }
+
     private Mono<ResponseEntity<byte[]>> forward(WebClient.RequestHeadersSpec<?> request) {
         return request.exchangeToMono(response -> response.bodyToMono(byte[].class)
                         .defaultIfEmpty(new byte[0])

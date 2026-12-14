@@ -1,1 +1,48 @@
-services: { }
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: trading
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trading-local}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - trade-history:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trading -d trading"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  order-service:
+    build:
+      context: .
+      args:
+        MODULE: order-service
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/trading
+      SPRING_DATASOURCE_USERNAME: trading
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-trading-local}
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  feed-service:
+    build:
+      context: .
+      args:
+        MODULE: feed-service
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      EXCHANGE_ORDERSURL: http://order-service:8081
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - order-service
+
+volumes:
+  trade-history:

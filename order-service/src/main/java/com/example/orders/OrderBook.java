@@ -1,6 +1,8 @@
 package com.example.orders;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -9,6 +11,7 @@ import java.util.NavigableSet;
 import java.util.TreeSet;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,8 +26,11 @@ class OrderBook {
         }
     }
     record Trade(long number, BigDecimal price, BigDecimal quantity) {}
-    record Snapshot(long revision, List<Order> bids, List<Order> asks, Trade lastTrade) {}
+    record Snapshot(long revision, List<Order> bids, List<Order> asks, Trade lastTrade, HistoryUpdate historyUpdate) {}
+    record HistoryUpdate(UUID epoch, long version, List<TradeHistory.Bucket> buckets) {}
+    record HistorySnapshot(UUID epoch, long version, @JsonUnwrapped TradeHistory.Series series) {}
     private record Receipt(Request request, Order order) {}
+    private record Fill(Order maker, BigDecimal quantity) {}
 
     private static final Comparator<Order> BY_PRICE = Comparator.comparing(Order::price);
     private final NavigableSet<Order> bids = new TreeSet<>(BY_PRICE.reversed().thenComparingLong(Order::sequence));
@@ -33,8 +39,11 @@ class OrderBook {
     private long revision;
     private long tradeNumber;
     private Trade lastTrade;
+    private final TradeHistory history;
+    private HistoryUpdate historyUpdate = new HistoryUpdate(UUID.randomUUID(), 0, List.of());
 
-    OrderBook() {
+    OrderBook(TradeHistory history) {
+        this.history = history;
         for (int level = 1; level <= 4; level++) {
             var size = BigDecimal.valueOf(level * 15L, 2);
             place(new Request(Side.BUY, BigDecimal.valueOf(64000 - level * 10L), size));
@@ -67,11 +76,22 @@ class OrderBook {
         }
 
         var remaining = request.quantity();
-        while (remaining.signum() > 0 && !opposite.isEmpty() && crosses(request, opposite.first())) {
-            Order maker = opposite.pollFirst();
+        var fills = new ArrayList<Fill>();
+        for (Order maker : opposite) {
+            if (remaining.signum() == 0 || !crosses(request, maker)) break;
             var filled = remaining.min(maker.remaining());
-            lastTrade = new Trade(++tradeNumber, maker.price(), filled);
+            fills.add(new Fill(maker, filled));
             remaining = remaining.subtract(filled);
+        }
+        if (!fills.isEmpty()) {
+            var buckets = history.record(Instant.now(), fills.stream().map(fill -> fill.maker().price()).toList());
+            historyUpdate = new HistoryUpdate(historyUpdate.epoch(), historyUpdate.version() + 1, buckets);
+        }
+        for (Fill fill : fills) {
+            Order maker = fill.maker();
+            var filled = fill.quantity();
+            opposite.remove(maker);
+            lastTrade = new Trade(++tradeNumber, maker.price(), filled);
             if (maker.remaining().compareTo(filled) > 0) {
                 opposite.add(maker.withRemaining(maker.remaining().subtract(filled)));
             }
@@ -107,7 +127,11 @@ class OrderBook {
     }
 
     synchronized Snapshot snapshot() {
-        return new Snapshot(revision, List.copyOf(bids), List.copyOf(asks), lastTrade);
+        return new Snapshot(revision, List.copyOf(bids), List.copyOf(asks), lastTrade, historyUpdate);
+    }
+
+    synchronized HistorySnapshot history(String period) {
+        return new HistorySnapshot(historyUpdate.epoch(), historyUpdate.version(), history.read(period, Instant.now()));
     }
 
     // One MVC stream writer waits here per gateway, regardless of browser count.

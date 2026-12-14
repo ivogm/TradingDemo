@@ -16,6 +16,11 @@ class OrdersController {
         this.book = book;
     }
 
+    @GetMapping("/api/trade-history")
+    OrderBook.HistorySnapshot history(@RequestParam(defaultValue = "1h") String period) {
+        return book.history(period);
+    }
+
     @PostMapping("/api/orders")
     @ResponseStatus(HttpStatus.CREATED)
     OrderBook.Order place(@RequestBody OrderBook.Request request,
