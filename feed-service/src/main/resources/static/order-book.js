@@ -58,7 +58,26 @@ function BookSide({title, side, maximum, cancel, busy}) {
     !side.levels.length && h('p', {className:'muted'}, 'No open orders'));
 }
 
-const OrderBookView = React.memo(function OrderBookView({book, stale, cancel, busy}) {
+function RecentOrderRows({rows, book}) {
+  if (!rows.length) return null;
+  return h('section', {className:'recent-orders'},
+    h('h3', null, 'Recent orders in this tab'),
+    h('table', {'aria-label':'Recent orders in this tab'},
+      h('thead', null, h('tr', null, ...['Side', 'Limit · USD', 'Sent · BTC', 'Status'].map(label =>
+        h('th', {key:label, scope:'col'}, label)))),
+      h('tbody', null, ...rows.map(row => {
+        const status = submissionStatus(row, book);
+        const buying = row.order.side === 'BUY';
+        return h('tr', {key:row.key},
+          h('td', {className:buying ? 'buy' : 'sell'}, buying ? 'Buy' : 'Sell'),
+          h('td', null, priceText(row.order.price)),
+          h('td', null, sizeText(row.order.quantity)),
+          h('td', {'aria-live':'polite'}, h('span', {key:status,
+            className:'order-status ' + (status === 'Pending…' ? 'pending' : 'confirmed')}, status)));
+      }))));
+}
+
+const OrderBookView = React.memo(function OrderBookView({book, rows, stale, cancel, busy}) {
   const depth = React.useMemo(() => {
     if (!book) return null;
     const bids = depthLevels(book.bids);
@@ -69,6 +88,7 @@ const OrderBookView = React.memo(function OrderBookView({book, stale, cancel, bu
     h('div', {className:'heading'}, h('h2', null, 'Order book'),
       h('small', null, stale && h('strong', {className:'stale-label'}, 'Stale data · '),
         book ? 'Revision ' + book.revision : 'Offline')),
+    h(RecentOrderRows, {rows, book}),
     depth ? h('div', {className:'sides'},
       h(BookSide, {title:'Bids', side:depth.bids, maximum:depth.maximum, cancel, busy:busy || stale}),
       h(BookSide, {title:'Asks', side:depth.asks, maximum:depth.maximum, cancel, busy:busy || stale}))

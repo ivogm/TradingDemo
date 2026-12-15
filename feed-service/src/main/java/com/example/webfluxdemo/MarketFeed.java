@@ -43,8 +43,8 @@ class MarketFeed {
         Flux<BookUpdate> books = Flux.defer(() -> ordersClient.get().uri("/internal/book-events")
                         .accept(MediaType.TEXT_EVENT_STREAM).retrieve().bodyToFlux(ObjectNode.class))
                 .map(book -> {
-                    JsonNode history = book.get("historyUpdate");
-                    book.remove("historyUpdate");
+                    JsonNode history = book.remove("historyUpdate");
+                    book.set("epoch", history.get("epoch"));
                     return new BookUpdate(true, book, history);
                 })
                 .onErrorResume(error -> {

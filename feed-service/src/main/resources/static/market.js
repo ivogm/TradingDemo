@@ -9,15 +9,13 @@ function useMarket(historyEvents) {
   const [connection, setConnection] = useState({phase:'connecting'});
   const pendingFrame = React.useRef(null);
   useEffect(() => {
-    let book = null, online = null;
+    const acceptBook = bookRevisionTracker();
+    let online = null;
     const frames = latestPaint(pendingFrame, message => {
-      if (message.book && message.book.revision !== book?.revision) book = message.book;
-      const currentBook = book;
-      setMarket(previous => ({...message, book:currentBook ?? previous?.book ?? null}));
+      setMarket(previous => ({...message, book:message.book ?? previous?.book ?? null}));
     });
     function invalidate() {
       frames.clear();
-      book = null;
       online = false;
       setMarket(previous => previous?.online ? {...previous, online:false} : previous);
     }
@@ -30,6 +28,11 @@ function useMarket(historyEvents) {
         if (message.type === 'tradeHistory') {
           historyEvents.dispatchEvent(new CustomEvent('update', {detail:message.update}));
         } else {
+          if (message.online) {
+            const book = acceptBook(message.book);
+            if (!book) return;
+            message = {...message, book};
+          }
           if (!message.online && online !== false) invalidate();
           online = message.online;
           frames.push(message);
@@ -53,7 +56,7 @@ function ConnectionStatus({connection, online}) {
   return h('span', {className:'status ' + (online ? 'live' : ''), title:'Round-trip time to feed-service over WebSocket'}, label);
 }
 
-const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message, setMessage}) {
+const OrderForm = React.memo(function OrderForm({online, epoch, dispatch, busy, setBusy, message, setMessage}) {
   const [pending, setPending] = useState(() => JSON.parse(sessionStorage.getItem(pendingOrderKey)));
   const [side, setSide] = useState(pending?.order.side ?? 'BUY');
   const [price, setPrice] = useState(pending?.order.price ?? '64000.00');
@@ -69,11 +72,12 @@ const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message,
     setBusy(true);
     setMessage('');
     try {
-      const attempt = pending ?? {key: crypto.randomUUID(), order: {side, price, quantity: size}};
+      const attempt = pending ?? {key: crypto.randomUUID(), epoch, order: {side, price, quantity: size}};
       if (!pending) {
         sessionStorage.setItem(pendingOrderKey, JSON.stringify(attempt));
         setPending(attempt);
       }
+      dispatch({type:'submit', attempt});
       const response = await fetch('/api/orders', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'Idempotency-Key': attempt.key},
@@ -81,17 +85,18 @@ const OrderForm = React.memo(function OrderForm({online, busy, setBusy, message,
         signal: AbortSignal.timeout(15000)
       });
       if (response.status === 400 || response.status === 409) {
+        dispatch({type:'reject', key:attempt.key});
         clearPending();
         setMessage(response.status === 400 ? 'Check the price and quantity.' : 'Order rejected due to a conflict.');
         return;
       }
       if (!response.ok) throw new Error();
       const receipt = await response.json();
+      dispatch({type:'accept', key:attempt.key, receipt});
       clearPending();
       setSize('');
-      setMessage(Number(receipt.remaining) === 0 ? 'Order filled.' : 'Order accepted.');
     } catch {
-      setMessage('Could not confirm the order.');
+      setMessage('Could not confirm the order. Retry to check its status.');
     } finally { setBusy(false); }
   }
 
@@ -112,6 +117,10 @@ function App() {
   const online = connection.phase === 'connected' && !!market?.online && !!book;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [rows, dispatch] = React.useReducer(orderRows, null, () => {
+    const attempt = JSON.parse(sessionStorage.getItem(pendingOrderKey));
+    return attempt ? [attempt] : [];
+  });
 
   const cancel = React.useCallback(async id => {
     setBusy(true);
@@ -131,8 +140,8 @@ function App() {
       h('div', null, h('p',{className:'label'},'Simulated reference'), h('strong',{className:'quote'},market ? '$' + priceText(market.referencePrice) : '—')),
       h('div', null, h('p',{className:'label'},'Last execution'), h('strong',null,book?.lastTrade ? '$' + priceText(book.lastTrade.price) : '—'))),
     h('div', {className:'workspace'},
-      h(OrderBookView, {book, stale:!!book && !online, busy, cancel}),
-      h(OrderForm, {online, busy, setBusy, message, setMessage})),
+      h(OrderBookView, {book, rows, stale:!!book && !online, busy, cancel}),
+      h(OrderForm, {online, epoch:book?.epoch, dispatch, busy, setBusy, message, setMessage})),
     h(TradeHistoryChart,{historyEvents}));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(h(App));

@@ -80,6 +80,10 @@ sequenceDiagram
 
 ## Inspect the wire
 
+Submitting an order adds a **Pending…** row to **Recent orders in this tab**. The tab keeps its latest 20 submissions. The live depth table continues to use confirmed resting quantities. The order receipt supplies the exact order ID and its acceptance revision (`sequence`). Once the displayed book in the same service epoch reaches that revision or later, the row shows **Filled** for a fully executed receipt or **Open** for a resting ID still in the snapshot. A previously resting order that disappears shows **Closed**, since the snapshot can omit both fills and cancellations. After a service restart, **Accepted** indicates an acknowledged resting order whose current outcome cannot be established from the new book.
+
+Each market frame includes the order-service epoch in `book.epoch`. The client checks revisions before buffering frames for paint, reuses the book on a repeated revision, and drops older snapshots. A new epoch starts its own revision sequence.
+
 The connection pill shows the round-trip time from the browser to the feed-service. A visible tab sends a text frame such as `ping:1` on connection, on return to the tab, and ten seconds after each reply. The gateway answers that tab with `pong:1`. A probe unanswered for ten seconds triggers a reconnect. Failed connections retry with exponential backoff and jitter, up to 30 seconds. The browser keeps the last book visible with a **Stale data** label and disables placement and cancellation until it receives a fresh online snapshot.
 
 Hidden tabs keep the market socket open and retain the latest book snapshot. They pause latency probes, chart rendering, and the chart's history subscription. Returning to the tab fetches the selected period once and applies any versioned updates received during that fetch. Run the frontend checks with `node --test feed-service/src/test/js/*.test.cjs`.
