@@ -68,6 +68,7 @@ function PricePlot({series}) {
 
 const TradeHistoryChart = React.memo(function TradeHistoryChart({historyEvents}) {
   const [period, setPeriod] = useState('1h');
+  const [mode, setMode] = useState('Line');
   const [series, setSeries] = useState(null);
   const [error, setError] = useState(false);
   const pendingSeries = React.useRef(null);
@@ -98,9 +99,13 @@ const TradeHistoryChart = React.memo(function TradeHistoryChart({historyEvents})
 
   return h('article',{className:'trade-history'},
     h('div',{className:'heading'},h('div',null,h('h2',null,'Execution price history'),
-      h('small',null,'USD per BTC')),h('select',{'aria-label':'History period',value:period,
-        onChange:e => setPeriod(e.target.value)},...historyPeriods.map(([value,label]) => h('option',{key:value,value},label)))),
+      h('small',null,'USD per BTC', series && ' · ' + series.bucketMinutes + '-minute intervals')),
+      h('div', {className:'history-controls'},
+        h('div', {className:'switch',role:'group','aria-label':'Chart type'}, ...['Line','Candles'].map(label =>
+          h('button', {key:label,type:'button','aria-pressed':mode === label,onClick:() => setMode(label)}, label))),
+        h('select',{'aria-label':'History period',value:period,
+          onChange:e => setPeriod(e.target.value)},...historyPeriods.map(([value,label]) => h('option',{key:value,value},label))))),
     error && h('p',{role:'status'},'History unavailable. Reconnecting…'),
-    series ? h(PricePlot,{key:period,series}) :
+    series ? h(mode === 'Line' ? PricePlot : CandlePlot,{key:period,series}) :
       !error && h('p',{className:'muted'},'Loading trade history…'));
 });

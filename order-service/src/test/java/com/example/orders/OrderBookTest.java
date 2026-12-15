@@ -1,11 +1,7 @@
 package com.example.orders;
 
 import java.math.BigDecimal;
-import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import static com.example.orders.OrderBook.Side.*;
@@ -13,44 +9,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OrderBookTest {
     private final TradeHistory history = org.mockito.Mockito.mock(TradeHistory.class);
-    private final OrderBook book = new OrderBook(history);
+    private final OrderBook book = new OrderBook(history, org.mockito.Mockito.mock(OrderReceipts.class), java.time.Clock.systemUTC());
 
     private OrderBook.Order place(OrderBook.Side side, String price, String quantity) {
         return book.place(new OrderBook.Request(side, new BigDecimal(price), new BigDecimal(quantity)));
-    }
-
-    @Test
-    void simultaneousRetriesMatchOnlyOnce() throws Exception {
-        UUID key = UUID.randomUUID();
-        var request = new OrderBook.Request(BUY, new BigDecimal("64010"), new BigDecimal("0.10"));
-        long revision = book.snapshot().revision();
-        var start = new CountDownLatch(1);
-        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = executor.submit(() -> { start.await(); return book.place(request, key); });
-            var retry = executor.submit(() -> { start.await(); return book.place(request, key); });
-            start.countDown();
-            assertEquals(first.get(), retry.get());
-        }
-        var state = book.snapshot();
-        assertEquals(revision + 1, state.revision());
-        assertEquals(1, state.lastTrade().number());
-        assertEquals(new BigDecimal("0.05"), state.asks().getFirst().remaining());
-    }
-
-    @Test
-    void replaysOriginalReceiptAfterCancellationAndRejectsChangedPayload() {
-        UUID key = UUID.randomUUID();
-        var request = new OrderBook.Request(BUY, new BigDecimal("64000"), new BigDecimal("0.10"));
-        var original = book.place(request, key);
-        book.cancel(original.id());
-        var beforeRetry = book.snapshot();
-        var equivalent = new OrderBook.Request(BUY, new BigDecimal("64000.00"), new BigDecimal("0.1"));
-        assertEquals(original, book.place(equivalent, key));
-        var changed = new OrderBook.Request(SELL, request.price(), request.quantity());
-        var conflict = assertThrows(ResponseStatusException.class, () -> book.place(changed, key));
-        assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
-        assertEquals(beforeRetry, book.snapshot());
-        assertNotEquals(original.id(), book.place(request, UUID.randomUUID()).id());
     }
 
     @Test

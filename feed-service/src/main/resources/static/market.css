@@ -47,6 +47,9 @@ input, .submit { width: 100%; padding: 11px; border: 1px solid #b5c3cb; border-r
 .submit { color: white; background: #183e50; border-color: #183e50; font-weight: 600; }
 output:empty { display: none; }
 .trade-history { margin-top: 18px; }
+.trade-history .heading, .history-controls { flex-wrap: wrap; }
+.history-controls { display: flex; align-items: center; gap: 8px; }
+.candles { width: 100%; min-width: 0; height: 180px; cursor: crosshair; }
 .trade-history select { font: inherit; padding: 8px; border: 1px solid #b5c3cb; border-radius: 6px; background: white; }
 .history-values, .time-scale { display: flex; flex-wrap: wrap; gap: 16px; }
 .history-values { margin: 20px 0 10px; font-size: .9rem; }
